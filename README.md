@@ -12,8 +12,8 @@ core instead of the shadPS4 video core that [issn_pc](https://github.com/Liondar
 To play Second Son today, use issn_pc.
 
 Done so far: bbport builds natively on Windows in MSYS2 CLANG64 (`bash build.sh`) and runs
-Bloodborne; bbport's tools load Second Son's 01.07 eboot unchanged, and 53 system functions
-remain to be ported from issn_pc. Plan, milestones and measurements:
+Bloodborne; Second Son's 01.07 eboot loads with every import resolved, runs on Intel CPUs through
+issn_pc's ISA rewrite (SSE4A), and boots until the GPU stalls a few seconds in. Plan, milestones and measurements:
 [docs/ISSN_PORT.md](docs/ISSN_PORT.md).
 
 ## Building (Windows)

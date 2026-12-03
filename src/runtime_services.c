@@ -71,6 +71,14 @@ static ABI int32_t user_event(int32_t *event) {
 
 /* ---- SystemService ---- */
 static int language(void) { const char *v=bb_env("BB_LANGUAGE"); return v ? atoi(v) : 1; }
+/* issn (from issn_pc): the safe area is the whole screen; the system name is the only string. */
+static ABI int32_t safe_area(float *info) { if (!info) return SYSTEM_PARAMETER; *info=1.0f; return 0; }
+static ABI int32_t system_param_string(int32_t id,char *buffer,size_t size) {
+    if (!buffer || !size) return SYSTEM_PARAMETER;
+    (void)id;
+    snprintf(buffer,size,"%s","PS4");
+    return 0;
+}
 static ABI int32_t system_param(int32_t id,int32_t *value) {
     if (!value) return SYSTEM_PARAMETER;
     switch (id) {
@@ -326,19 +334,57 @@ static ABI int32_t trophy_game_info(int32_t ctx,int32_t handle,void *details,voi
 static ABI int32_t trophy_info(int32_t ctx,int32_t handle,int32_t id,void *details,void *data) {
     (void)id; return trophy_game_info(ctx,handle,details,data);
 }
+/* issn: inFAMOUS Second Son. */
+static ABI int32_t trophy_release(int32_t id) { return id>0 ? 0 : TROPHY_INVALID; }
+/* shortcut: reports no trophy unlocked (the store is append-only); read user/trophies.jsonl when
+ * the game's trophy list matters (issn_pc keeps a book of unlocked ids). */
+static ABI int32_t trophy_unlock_state(int32_t ctx,int32_t handle,uint32_t *flags,uint32_t *count) {
+    if (!flags || !count || ctx<=0 || handle<=0) return TROPHY_INVALID;
+    memset(flags,0,128/8); /* SceNpTrophyFlagArray: 128 bits */
+    *count=0;
+    return 0;
+}
+/* shortcut: the save dialog finishes at once with "cancelled" (no slot chosen, no name to read);
+ * issn_pc lists the saves over the game for loading: needed when Load Game must pick a slot. */
+static ABI int32_t save_result(unsigned char *out) {
+    if (dialogs[2].status!=3) return (int32_t)0x80B80005; /* not finished */
+    if (!out) return (int32_t)0x80B8000D;
+    const int32_t mode=0, canceled=1;
+    memcpy(out,&mode,4); memcpy(out+4,&canceled,4);
+    return 0;
+}
 
 /* ---- PlayGo: fully installed package ---- */
-static int playgo_handle, playgo_chunks=-1;
+/* issn 11-06: a dump without sce_sys/playgo-chunk.dat (Marcio's repack, also without pic1.png)
+ * reported 1 chunk, and the game, which asks for its other chunks (71 in Second Son) after the
+ * GameState thread starts, got "bad chunk" and waited forever on a black screen. Without the file
+ * the chunk count is unknown, so any chunk id is reported installed (playgo_any_chunk). */
+static int playgo_handle, playgo_chunks=-1, playgo_any_chunk;
+static int playgo_chunk_known(uint16_t id) {
+    if (id<playgo_chunks || playgo_any_chunk) return 1;
+    static int told;
+    if (told++<4) { printf("Runtime: PlayGo: chunk %d asked, the package has %d: bad chunk\n",(int)id,playgo_chunks); fflush(stdout); }
+    return 0;
+}
 static ABI int32_t playgo_init(const void *params) {
     (void)params;
     int fd=(int)runtime_file_open("/app0/sce_sys/playgo-chunk.dat",0,0);
     unsigned char header[12];
     playgo_chunks=1;
+    playgo_any_chunk=1;
     if (fd>=0) {
-        if (runtime_file_read(fd,header,sizeof(header))==sizeof(header)) playgo_chunks=header[10]|header[11]<<8;
+        if (runtime_file_read(fd,header,sizeof(header))==sizeof(header)) {
+            playgo_chunks=header[10]|header[11]<<8;
+            playgo_any_chunk=playgo_chunks<=0;
+            if (playgo_chunks<=0) playgo_chunks=1;
+        }
         runtime_file_close(fd);
     }
-    printf("Runtime: PlayGo initialized; %d chunks, all installed locally\n",playgo_chunks);
+    if (playgo_any_chunk)
+        printf("Runtime: PlayGo initialized; sce_sys/playgo-chunk.dat missing or unreadable (an incomplete dump?): "
+               "every chunk the game asks for is reported installed\n");
+    else
+        printf("Runtime: PlayGo initialized; %d chunks, all installed locally\n",playgo_chunks);
     return 0;
 }
 static ABI int32_t playgo_open(int32_t *handle,const void *param) {
@@ -360,12 +406,52 @@ static ABI int32_t playgo_locus(int32_t handle,const uint16_t *ids,uint32_t coun
     if (!ids || !loci) return PLAYGO_BAD_POINTER;
     if (!count) return PLAYGO_BAD_SIZE;
     for (uint32_t i=0;i<count;++i) {
-        if (ids[i]>=playgo_chunks) return PLAYGO_BAD_CHUNK;
+        if (!playgo_chunk_known(ids[i])) return PLAYGO_BAD_CHUNK;
         loci[i]=3; /* LocalFast */
     }
     return 0;
 }
 static ABI int32_t playgo_speed(int32_t handle,int32_t speed) { (void)speed; return handle==playgo_handle && handle ? 0 : PLAYGO_BAD_HANDLE; }
+static ABI int32_t playgo_get_speed(int32_t handle,int32_t *speed) {
+    if (handle!=playgo_handle || !handle) return PLAYGO_BAD_HANDLE;
+    if (!speed) return PLAYGO_BAD_POINTER;
+    *speed=2; return 0; /* Full: nothing left to install */
+}
+/* Progress of installed chunks: done (1 of 1, never a zero total to divide by). */
+static ABI int32_t playgo_progress(int32_t handle,const uint16_t *ids,uint32_t count,uint64_t *out) {
+    if (handle!=playgo_handle || !handle) return PLAYGO_BAD_HANDLE;
+    if (!ids || !out) return PLAYGO_BAD_POINTER;
+    if (!count) return PLAYGO_BAD_SIZE;
+    for (uint32_t i=0;i<count;++i) if (!playgo_chunk_known(ids[i])) return PLAYGO_BAD_CHUNK;
+    out[0]=out[1]=1; return 0;
+}
+static ABI int32_t playgo_todo(int32_t handle,const void *list,uint32_t count) {
+    if (handle!=playgo_handle || !handle) return PLAYGO_BAD_HANDLE;
+    if (!list) return PLAYGO_BAD_POINTER;
+    return count ? 0 : PLAYGO_BAD_SIZE; /* everything is installed: nothing to schedule */
+}
+static ABI int32_t playgo_close(int32_t handle) {
+    if (handle!=playgo_handle || !handle) return PLAYGO_BAD_HANDLE;
+    playgo_handle=0; return 0;
+}
+static ABI int32_t playgo_terminate(void) { playgo_handle=0; return 0; }
+
+/* issn: inFAMOUS Second Son. Nothing left to install: no time left, nothing to do. */
+static ABI int32_t playgo_eta(int32_t handle,const uint16_t *ids,uint32_t count,int64_t *eta) {
+    if (handle!=playgo_handle || !handle) return PLAYGO_BAD_HANDLE;
+    if (!ids || !eta) return PLAYGO_BAD_POINTER;
+    if (!count) return PLAYGO_BAD_SIZE;
+    *eta=0; return 0;
+}
+static ABI int32_t playgo_get_todo(int32_t handle,void *list,uint32_t count,uint32_t *out) {
+    if (handle!=playgo_handle || !handle) return PLAYGO_BAD_HANDLE;
+    if (!list || !out) return PLAYGO_BAD_POINTER;
+    if (!count) return PLAYGO_BAD_SIZE;
+    *out=0; return 0;
+}
+static ABI int32_t playgo_language(int32_t handle,uint64_t mask) {
+    (void)mask; return handle==playgo_handle && handle ? 0 : PLAYGO_BAD_HANDLE;
+}
 
 /* ---- DiscMap: the game is fully installed, no disc bitmap exists ---- */
 #define DISC_MAP_NO_BITMAP ((int32_t)0x81100004)
@@ -498,6 +584,17 @@ static const RuntimeExport exports[]={
     {"sceNpTrophyGetGameInfo",trophy_game_info}, {"sceNpTrophyGetTrophyInfo",trophy_info},
     {"scePlayGoInitialize",playgo_init}, {"scePlayGoOpen",playgo_open}, {"scePlayGoGetChunkId",playgo_chunk_ids},
     {"scePlayGoGetLocus",playgo_locus}, {"scePlayGoSetInstallSpeed",playgo_speed},
+    /* issn: inFAMOUS Second Son (01.07) */
+    {"scePlayGoGetInstallSpeed",playgo_get_speed}, {"scePlayGoGetProgress",playgo_progress},
+    {"scePlayGoSetToDoList",playgo_todo}, {"scePlayGoClose",playgo_close}, {"scePlayGoTerminate",playgo_terminate},
+    {"scePlayGoGetEta",playgo_eta}, {"scePlayGoGetToDoList",playgo_get_todo}, {"scePlayGoSetLanguageMask",playgo_language},
+    {"sceNpTrophyGetTrophyUnlockState",trophy_unlock_state}, {"sceNpTrophyAbortHandle",trophy_release},
+    {"sceNpTrophyDestroyHandle",trophy_release}, {"sceNpTrophyDestroyContext",trophy_release},
+    {"sceSystemServiceGetDisplaySafeAreaInfo",safe_area}, {"sceSystemServiceParamGetString",system_param_string},
+    {"sceSaveDataDialogGetResult",save_result},
+    {"sceNetCtlInit",ok_void}, {"sceNetCtlTerm",ok_void},
+    {"sceHttpSetRecvTimeOut",ok_void}, {"sceHttpSetSendTimeOut",ok_void}, {"sceHttpsLoadCert",ok_void},
+    {"sceHttpGetAllResponseHeaders",http_fail},
     {"sceMouseInit",ok_void}, {"sceMouseOpen",mouse_open}, {"sceMouseRead",mouse_read}, {"sceMouseClose",mouse_close},
     {"sceAudioInOpen",audio_in_open},
     {"sceDiscMapIsRequestOnHDD",discmap_on_hdd}, {"sceDiscMap_8A828CAEE7EDD5E9",discmap_8a82},

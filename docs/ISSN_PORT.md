@@ -40,6 +40,24 @@ moves on top of it.
   unresolved, all implemented in issn_pc's runtime; every Gnm and VideoOut import resolves in
   bbport's GPU library. (`--cpu-only` lists 98 more: Gnm/VideoOut register only in `bbgpu_init`.)
   First stop: `sceLibcHeapGetTraceInfo` (libSceLibcInternalExt), called during libc init.
+- **M1 done.** The 53 are ported from issn_pc (`runtime_eventflag.c`, `runtime_videodec.c`,
+  `runtime_issn107.c` as they are; PlayGo, NpTrophy, SafeArea, SaveDataDialog result, NetCtl,
+  Http timeouts, module info, unwind stops, pad light bar merged into bbport's files); their NIDs
+  went into `import_names_extra.inc` (bbport looks imports up by name). **0 unresolved.**
+- **ISA rewrite ported** (issn_pc's `cpu_check`, `isa_rewrite`, `isa_emulate`,
+  `scripts/isa_rewrite.py`, which now also reads bbport's `BBPROBE5` image). `run.py` builds
+  `out/isa-rewrite.bin` when the image changes (needs `pip install iced-x86`) and passes
+  `--isa-rewrite`; bb-probe uses it only when the CPU lacks a set. Second Son 01.07: 1915 sites,
+  96 SSE4A; on the Intel target all 96 rewritten (23 jmp, 73 relocated), 0 skipped. bbport's
+  own CPU check still stops on missing MOVBE/BMI1/LZCNT (issn_pc rewrites those too).
+- **M2, first boot** (`BB_GAME_PROFILE=none`, `out/issn/m2-run.log`): libc and the game start;
+  Wwise audio, movie player, event flags, 20 semaphores; splash hidden; shaders compile; 388 MiB
+  of textures in VRAM; ~5 900 GPU ticks. Then a MsgDialog opens (answered at once, as in issn_pc)
+  and **the GPU stops finishing work**: finished tick 5894, 5895–5897 never done, draw pipe busy,
+  a compute queue (pipe 0) active; the guest submits nothing more. Next: find what the stuck
+  submission waits on (likely a compute label / `WAIT_REG_MEM`, the M3 gap). Also seen:
+  `Bc1RgbaUnormBlock` 1D images unsupported; the game menu and frame pacer hooks are
+  Bloodborne's and do not match (expected with no profile).
 - In-place guest memory initialises on NVIDIA here: `VK_EXT_external_memory_host`, alignment
   4096, chunk buffers, no sparse arena.
 

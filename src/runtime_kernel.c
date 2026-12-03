@@ -320,8 +320,26 @@ static ABI int32_t posix_key_create(uint32_t *k,KeyDestructor d) { int32_t r=key
 static ABI int32_t posix_key_delete(uint32_t k) { int32_t r=key_delete(k); return r ? r&0xffff : 0; }
 static ABI int32_t posix_key_set(uint32_t k,void *v) { int32_t r=key_set(k,v); return r ? r&0xffff : 0; }
 
+/* issn (from issn_pc): what Second Son's libc asks for. Module records: none kept here. */
+static ABI int32_t module_info_from_addr(uint64_t address,int32_t flags,void *info) {
+    (void)address;
+    if (flags>=3) return ERR(22);
+    if (!info) return ERR(14);
+    return ERR(3); /* ESRCH */
+}
+/* libc's C++ exception unwinder. The game does not throw (no __cxa_throw import): unwinding
+ * finds no frame data, and resuming a context is a stop, never a silent success. */
+static ABI int32_t elf_phdr_match_addr(void *info,uint64_t address) { (void)info; (void)address; return 0; }
+static ABI int32_t is_signal_return(uint64_t pc) { (void)pc; return 0; }
+static ABI __attribute__((noreturn)) void unwind_resume(void) {
+    fputs("STOP: guest C++ exception unwinding (sigreturn/__Ux86_64_setcontext) is not supported\n",stderr);
+    runtime_report();
+    exit(23);
+}
 static const RuntimeExport exports[]={
-    {"sceKernelClockGettime",kernel_clock_gettime}, {"clock_gettime",posix_clock_gettime},
+    {"sceKernelClockGettime",kernel_clock_gettime},
+    {"sceKernelGetModuleInfoFromAddr",module_info_from_addr}, {"__elf_phdr_match_addr",elf_phdr_match_addr},
+    {"_is_signal_return",is_signal_return}, {"sigreturn",unwind_resume}, {"__Ux86_64_setcontext",unwind_resume}, {"clock_gettime",posix_clock_gettime},
     {"clock_getres",posix_clock_getres},
     {"sceKernelGetProcessTime",process_time}, {"sceKernelGetProcessTimeCounter",process_time_counter},
     {"sceKernelGetProcessTimeCounterFrequency",process_time_frequency},

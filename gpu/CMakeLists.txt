@@ -290,11 +290,14 @@ if (WIN32)
     add_library(bbatrac9 STATIC ${BB_ATRAC9_SOURCES})
     target_compile_options(bbatrac9 PRIVATE -w)
     add_executable(bb-probe ../src/probe.c ../src/vulkan_smoke.c ${BB_RUNTIME_SOURCES}
+        ../src/cpu_check.c ../src/isa_rewrite.c ../src/isa_emulate.c
         platform/win32/bb-probe.rc)
+    # issn: isa_emulate runs inside guest code (from the ISA rewrite's stubs): no XMM/YMM.
+    set_source_files_properties(../src/isa_emulate.c PROPERTIES COMPILE_OPTIONS "-mgeneral-regs-only")
     set_target_properties(bb-probe PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
     target_include_directories(bb-probe PRIVATE .. ../src)
     target_compile_options(bb-probe PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
-    target_link_libraries(bb-probe PRIVATE bbgpu bbatrac9 pthread ws2_32 bcrypt dbghelp winmm onecore
+    target_link_libraries(bb-probe PRIVATE bbgpu bbatrac9 PkgConfig::FFMPEG pthread ws2_32 bcrypt dbghelp winmm onecore
         ${Vulkan_LIBRARIES})
     # Plain -l names in the packages' CMake files (Zydis: Zycore) are found in the sysroot.
     foreach(root ${CMAKE_FIND_ROOT_PATH})

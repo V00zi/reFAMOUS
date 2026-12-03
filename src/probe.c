@@ -12,6 +12,7 @@
 #include "runtime.h"
 #include "runtime_trophy.h"
 #include "gpu/bbgpu.h"
+#include "isa_rewrite.h"
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error This prototype requires x86-64 GCC or Clang (including MinGW).
 #endif
@@ -97,7 +98,15 @@ static void print_environment(void) {
  * (andn/bextr/blsr/tzcnt), MOVBE, LZCNT and POPCNT, thousands of each in eboot.bin. A CPU without
  * them stops at the first one with SIGILL (exit code 132, issue #26), and lzcnt/tzcnt even run as
  * bsr/bsf there, with other results. Said before the game starts; BB_SKIP_CPU_CHECK=1 skips it. */
+/* issn: sets the host lacks that the ISA rewrite (from issn_pc) emulates; SSE4A is missing on every
+ * Intel CPU and inFAMOUS Second Son runs EXTRQ (96 sites). */
+static unsigned cpu_missing_sets;
+static char cpu_missing_names[128];
+static IsaTable *isa_table; /* --isa-rewrite: the fault handler reads it */
 static void check_cpu(void) {
+    /* shortcut: MOVBE/BMI1/LZCNT stay fatal below, as in bbport; issn_pc rewrites them too. Make
+     * them rewritable if a player's CPU lacks them. */
+    cpu_missing_sets = cpu_missing_rewritable(cpu_feature_words(), cpu_missing_names, sizeof cpu_missing_names);
     const char *skip = bb_env("BB_SKIP_CPU_CHECK");
     if (skip && !strcmp(skip, "1")) return;
     unsigned a, b, c, d, leaf1_c = 0, leaf7_b = 0, ext1_c = 0;
@@ -218,6 +227,22 @@ static void patch_guest_tls(const Segment *segments, uint64_t ns) {
 }
 #endif
 static void fault(int sig, siginfo_t *info, void *context) {
+    if (sig == SIGTRAP && isa_table) {
+        /* An int3 ISA site (RIP is past the CC byte, also on Windows: posix_win32 adds 1). */
+        ucontext_t *trap = context;
+        static const int gregs[16] = {REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI,
+                                      REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15};
+        IsaRegs regs;
+        uintptr_t next;
+        for (int i = 0; i < 16; ++i) regs.gpr[i] = (uint64_t)trap->uc_mcontext.gregs[gregs[i]];
+        regs.rflags = (uint64_t)trap->uc_mcontext.gregs[REG_EFL];
+        if (isa_rewrite_trap(isa_table, (uintptr_t)trap->uc_mcontext.gregs[REG_RIP] - 1, &regs, &next)) {
+            for (int i = 0; i < 16; ++i) trap->uc_mcontext.gregs[gregs[i]] = (greg_t)regs.gpr[i];
+            trap->uc_mcontext.gregs[REG_EFL] = (greg_t)regs.rflags;
+            trap->uc_mcontext.gregs[REG_RIP] = (greg_t)next;
+            return;
+        }
+    }
     /* GPU page tracking (write-protected guest pages) is resolved first. */
     if (gpu_enabled && sig == SIGSEGV && bbgpu_handle_fault(context, info->si_addr)) return;
     /* A speculative guest memory read (runtime_memory.c) failed: resume its recovery point. */
@@ -244,6 +269,12 @@ static void fault(int sig, siginfo_t *info, void *context) {
     else
         snprintf(line, sizeof(line), "Fault (signal %d) at RIP %p, address %p\n", sig, (void *)rip, info->si_addr);
     { ssize_t written_=write(2, line, strlen(line)); (void)written_; }
+    if (isa_table) {
+        int site = isa_rewrite_site_of_stub(isa_table, rip);
+        if (site >= 0) fprintf(stderr, "  while emulating ISA site 0x%" PRIx64 " (%s)\n",
+                               isa_table->sites[site].offset, isa_kind_name(isa_table->sites[site].kind));
+        isa_rewrite_report(isa_table, stderr);
+    }
 #ifdef _WIN32
     {
         char mem[256];
@@ -539,7 +570,7 @@ int main(int argc, char **argv) {
     runtime_memory_reserve();
     int cpu_only = 0, strict_imports = 0;
     unsigned timeout_seconds = 10;
-    const char *content_profile=NULL, *app0=NULL, *user_dir=NULL, *patch_file=NULL;
+    const char *content_profile=NULL, *app0=NULL, *user_dir=NULL, *patch_file=NULL, *isa_file=NULL;
     for (int i = 2; i < argc; ++i) {
         if (!strcmp(argv[i], "--cpu-only")) cpu_only = 1;
         else if (!strcmp(argv[i], "--strict-imports")) strict_imports = 1;
@@ -547,11 +578,12 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--app0") && i+1<argc) app0=argv[++i];
         else if (!strcmp(argv[i], "--user") && i+1<argc) user_dir=argv[++i];
         else if (!strcmp(argv[i], "--patches") && i+1<argc) patch_file=argv[++i];
+        else if (!strcmp(argv[i], "--isa-rewrite") && i+1<argc) isa_file=argv[++i];
         else if (!strcmp(argv[i], "--timeout") && i+1<argc) timeout_seconds=(unsigned)strtoul(argv[++i],NULL,10);
         else { fprintf(stderr, "Unknown option: %s\n", argv[i]); return 1; }
     }
     if (argc < 2) {
-        fprintf(stderr, "Usage: %s boot.bin [--cpu-only] [--strict-imports] [--content-profile file] [--app0 dir] [--user dir] [--patches file] [--timeout seconds] | --vulkan-only\n", argv[0]);
+        fprintf(stderr, "Usage: %s boot.bin [--cpu-only] [--strict-imports] [--content-profile file] [--app0 dir] [--user dir] [--patches file] [--isa-rewrite file] [--timeout seconds] | --vulkan-only\n", argv[0]);
         return 1;
     }
     if (content_profile) {
@@ -585,6 +617,7 @@ int main(int argc, char **argv) {
     struct sigaction sa = {0}; sa.sa_sigaction = fault; sa.sa_flags = SA_SIGINFO;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, NULL); sigaction(SIGILL, &sa, NULL); sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGTRAP, &sa, NULL); /* int3 ISA sites */
     Dl_info self_info;
     if (dladdr((void *)main,&self_info)) exe_base=(uintptr_t)self_info.dli_fbase;
 #ifndef _WIN32
@@ -692,9 +725,20 @@ int main(int argc, char **argv) {
             if (!executable) fail("native function is not executable");
         }
     }
-    image = allocate(round_page(size));
+    if (cpu_missing_sets) printf("CPU: missing %s\n", cpu_missing_names);
+    isa_table = cpu_missing_sets && isa_file ? isa_table_load(isa_file) : NULL;
+    /* The stubs follow the image in the same low mapping (rel32 jmps reach them). */
+    size_t stub_area = isa_table ? round_page(isa_stub_area_size(isa_table)) : 0;
+    image = allocate(round_page(size) + stub_area);
+    unsigned char *stubs = image + round_page(size);
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
     fclose(f);
+    if (isa_table && isa_table_matches(isa_table, image, size)) {
+        free(isa_table->sites); free(isa_table->hits); free(isa_table); isa_table = NULL;
+        printf("ISA: the rewrite table does not match the image\n");
+    }
+    if (cpu_missing_sets && !isa_table)
+        printf("CPU: lacks %s and runs without the ISA rewrite: the first such instruction ends the game\n", cpu_missing_names);
     if (!cpu_only) {
         char title[128]="Bloodborne", serial[16]="UNKNOWN", sfo[4096];
         uint32_t attributes=0;
@@ -756,6 +800,17 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     patch_guest_tls(segments, ns);
 #endif
+    if (isa_table) {
+        IsaReport r = isa_rewrite_apply(isa_table, image, stubs, cpu_missing_sets);
+        if (r.unsupported_needed) {
+            printf("STOP: this CPU lacks %s and %u sites use encodings the rewrite cannot emulate\n", cpu_missing_names, r.unsupported_needed);
+            fflush(NULL);
+            _exit(20); /* no destructors: GPU threads are running */
+        }
+        printf("ISA: CPU lacks %s: %u sites rewritten (%u jmp, %u relocated, %u int3), %u skipped\n",
+               cpu_missing_names, r.rewritten, r.jmp, r.relocated, r.int3, r.skipped);
+        protect(stubs, stub_area, 5);
+    }
     protect(traps, round_page((import_count + 1) * 32), 5);
     protect(image, round_page(size), 0);
     int executable_entry = 0;

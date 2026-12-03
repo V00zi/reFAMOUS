@@ -346,9 +346,19 @@ def run(extra_args=(), env=None, on_line=None):
         setdefault(env, 'BB_SHADER_GAME_DIR', str(original_game))
         online(env, user, bindir)
         probe = Path(env.get('BB_PROBE') or bindir / 'bb-probe.exe')
+        # issn: the ISA rewrite table (from issn_pc) for CPUs without some of Jaguar's sets (every
+        # Intel lacks SSE4A EXTRQ, which Second Son runs); bb-probe loads it only on such a CPU.
+        isa = out / 'isa-rewrite.bin'
+        isa_args = []
+        try:
+            if not isa.is_file() or isa.stat().st_mtime < (out / 'boot-linked.bin').stat().st_mtime:
+                script('isa_rewrite.py', out / 'boot-linked.bin', '--out', out)
+            isa_args = ['--isa-rewrite', str(isa)]
+        except RuntimeError as error:
+            log(f'ISA rewrite table unavailable ({error}); pip install iced-x86')
         args = [str(probe), str(out / 'boot-linked.bin'), '--content-profile', str(out / 'content.bin'),
                 '--patches', str(out / 'patches.bin'), '--app0', str(game), '--user', str(user),
-                '--timeout', env.get('BB_TIMEOUT', '0'), *extra_args]
+                '--timeout', env.get('BB_TIMEOUT', '0'), *isa_args, *extra_args]
         log('Starting ' + ' '.join(args))
         with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               cwd=str(data), creationflags=NO_WINDOW) as game_process:

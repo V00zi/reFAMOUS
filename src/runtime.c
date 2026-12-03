@@ -93,6 +93,7 @@ void runtime_report(void) {
     runtime_mutex_report();
     runtime_rwlock_report();
     runtime_sema_report();
+    runtime_eventflag_report();
     runtime_content_report();
     runtime_memory_report();
     runtime_ajm_report();
@@ -267,6 +268,13 @@ uintptr_t runtime_resolve(const char *name, int is_data) {
     if (file) return file;
     uintptr_t compat = runtime_compat_resolve(name);
     if (compat) return compat;
+    /* issn: inFAMOUS Second Son (from issn_pc): event flags, H.264 decoding, the 01.07 update's imports. */
+    uintptr_t eventflag = runtime_eventflag_resolve(name);
+    if (eventflag) return eventflag;
+    uintptr_t videodec = runtime_videodec_resolve(name);
+    if (videodec) return videodec;
+    uintptr_t issn107 = runtime_issn107_resolve(name);
+    if (issn107) return issn107;
     return bbgpu_resolve(name);
 }
 static const struct { const char *nid, *symbol; } import_names[]={
