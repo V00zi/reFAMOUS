@@ -33,3 +33,4 @@ patches.json
 # issn: local helpers (play-bb.ps1 holds this PC's game paths) and mods.py state
 /play-bb.ps1
 mods.last
+/play-issn.ps1
