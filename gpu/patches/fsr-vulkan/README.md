@@ -9,3 +9,7 @@ patches here to its working tree when they are not applied yet:
   On RADV PHOENIX (Ryzen Z1 Extreme: ROG Ally, Legion Go) it picked one for FSR 3.1's
   device-local resources, and the scene was white or full of colored noise (#85). Also sent to
   FireBurn/FSR-Vulkan#1.
+- `0003-...`: `ffxVkShaderOverride` (the port's SPIR-V for frame generation's optical flow and
+  interpolation passes, `upscale/ffx_shaders.cpp`) and `ffxVkJobMark` (a mark per compute job for
+  `upscale/fg_profile.cpp`). bbport 0.7 uses both but committed no patch defining them, so a
+  clean checkout did not link (issn branch, 2026-12-03).

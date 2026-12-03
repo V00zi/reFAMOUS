@@ -2,6 +2,9 @@
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
 mkdir -p out
+# issn: native Windows build in MSYS2 CLANG64 (from issn_pc): the runtime and the GPU library are
+# linked by CMake into one bb-probe.exe, as packaging/windows/package.sh does from Linux.
+case $(uname -s) in MINGW*|MSYS*) windows=1; source ./msys2-env.sh; CC=${CC:-clang} ;; *) windows= ;; esac
 if [[ -z ${CC:-} ]]; then
     CC=$(command -v cc || command -v gcc || true)
     if [[ -z $CC ]]; then
@@ -55,6 +58,19 @@ if ! fsr_patches_apply --check 2>/dev/null; then
     git -C gpu/third_party/fsr-vulkan checkout -- .
 fi
 fsr_patches_apply
+if [[ -n $windows ]]; then
+    cmake -S gpu -B out/gpu -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBB_PGO=off \
+        -DBB_LTO="${BB_LTO:-ON}" -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ > out/gpu-cmake.log
+    echo "GPU library and loader: LTO ${BB_LTO:-ON}, PGO off"
+    if ! ninja -C out/gpu bb-probe > out/gpu-build.log 2>&1; then
+        grep -v '^\[' out/gpu-build.log | tail -40 >&2
+        echo 'Build failed (full log: out/gpu-build.log)' >&2; exit 1
+    fi
+    cp out/gpu/bb-probe.exe out/
+    "$CC" -std=c11 -O2 -Wall -Wextra "${includes[@]}" tools/gpu_capabilities.c "${libraries[@]}" -o out/bb-gpu-capabilities.exe
+    echo "Built $PWD/out/bb-probe.exe"
+    exit 0
+fi
 cmake -S gpu -B out/gpu -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBB_PGO="$pgo" \
     -DBB_LTO="${BB_LTO:-ON}" -DBB_PGO_DIR="$PWD/pgo" > out/gpu-cmake.log
 grep '^-- Online module' out/gpu-cmake.log || true

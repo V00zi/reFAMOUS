@@ -2,7 +2,7 @@
 
 # bbport — нативный порт Bloodborne для Linux и Windows
 
-[English](README.md) · **Русский**
+[English](README.bbport.md) · **Русский**
 
 bbport — это аналог Wine + DXVK, только для одной игры: *Bloodborne* для PlayStation 4
 (CUSA03173, версия игры 1.09) на ПК x86-64 с Linux или Windows 10/11 (с 0.7, см.

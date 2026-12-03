@@ -1,0 +1,45 @@
+--- a/upstream/ffx-1.1.4/sdk/src/backends/vk/ffx_vk.cpp
++++ b/upstream/ffx-1.1.4/sdk/src/backends/vk/ffx_vk.cpp
+@@ -27,6 +27,14 @@
+ #include <ffx_shader_blobs.h>
+ #include <ffx_breadcrumbs_list.h>
+ 
++// bbport: the port replaces some passes' SPIR-V (gpu/upscale/ffx_shaders.cpp; false: the SDK's)
++// and marks each compute job for the frame-generation profiler (gpu/upscale/fg_profile.cpp).
++extern "C" {
++bool (*ffxVkShaderOverride)(uint32_t effect, uint32_t pass, uint32_t permutationOptions,
++                            const uint32_t** words, size_t* size) = nullptr;
++void (*ffxVkJobMark)(uint32_t x, uint32_t y, uint32_t z) = nullptr;
++}
++
+ #ifdef _WIN32
+ #include <windows.h>
+ #else
+@@ -3738,6 +3746,12 @@
+     shaderModuleCreateInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+     shaderModuleCreateInfo.pCode = (uint32_t*)shaderBlob.data;
+     shaderModuleCreateInfo.codeSize = shaderBlob.size;
++    const uint32_t* overrideWords = nullptr;
++    size_t overrideSize = 0;
++    if (ffxVkShaderOverride && ffxVkShaderOverride(effect, pass, permutationOptions, &overrideWords, &overrideSize)) {
++        shaderModuleCreateInfo.pCode = overrideWords;
++        shaderModuleCreateInfo.codeSize = overrideSize;
++    }
+ 
+     if (backendContext->vkFunctionTable.vkCreateShaderModule(backendContext->device, &shaderModuleCreateInfo, nullptr, &shaderModule) != VK_SUCCESS) {
+         return FFX_ERROR_BACKEND_API_ERROR;
+@@ -4097,10 +4111,14 @@
+     {
+         const uint32_t resourceIndex = job->computeJobDescriptor.cmdArgument.internalIndex;
+         VkBuffer buffer = backendContext->pResources[resourceIndex].bufferResource;
++        if (ffxVkJobMark)
++            ffxVkJobMark(0, 0, 0);  // indirect: size unknown on the CPU
+         backendContext->vkFunctionTable.vkCmdDispatchIndirect(vkCommandBuffer, buffer, job->computeJobDescriptor.cmdArgumentOffset);
+     }
+     else
+     {
++        if (ffxVkJobMark)
++            ffxVkJobMark(job->computeJobDescriptor.dimensions[0], job->computeJobDescriptor.dimensions[1], job->computeJobDescriptor.dimensions[2]);
+         backendContext->vkFunctionTable.vkCmdDispatch(vkCommandBuffer, job->computeJobDescriptor.dimensions[0], job->computeJobDescriptor.dimensions[1], job->computeJobDescriptor.dimensions[2]);
+     }
+ 

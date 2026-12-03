@@ -99,7 +99,7 @@ if (WIN32)
     # Bit-fields laid out as on Linux (GCC's way), not MSVC's: the GPU registers and the PS4's
     # structures are declared with them.
     add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-mno-ms-bitfields>)
-    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/platform/win32/include/bbport_win32.h>")
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/platform/win32/include/bbport_win32.h\">")
 endif()
 add_subdirectory(third_party/sirit EXCLUDE_FROM_ALL)
 
@@ -238,6 +238,8 @@ target_sources(bbgpu PRIVATE third_party/imgui/imgui.cpp third_party/imgui/imgui
     third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
     third_party/imgui/backends/imgui_impl_vulkan.cpp)
 target_include_directories(bbgpu PRIVATE third_party/imgui third_party/imgui/backends)
+# issn: header-only xbyak as a submodule (MSYS2 has no package for it); after the system's on Linux.
+target_include_directories(bbgpu SYSTEM AFTER PRIVATE third_party/xbyak)
 # Dear ImGui stays private to libbbgpu.so. The library is linked into bb-probe, so its exports are
 # in the global symbol scope; a Vulkan layer carrying its own Dear ImGui without -Bsymbolic
 # (vkShade 0.1) had its ImGui_ImplVulkan_Init bound to this copy, which called the Vulkan loader
