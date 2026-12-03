@@ -15,7 +15,7 @@
 #include <string.h>
 #include <wchar.h>
 
-#define MAX_THREADS 64
+#define MAX_THREADS 512
 #define TABLE (1 << 20)
 
 typedef struct {

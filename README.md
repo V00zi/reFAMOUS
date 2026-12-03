@@ -13,7 +13,7 @@ To play Second Son today, use issn_pc.
 
 Done so far: bbport builds natively on Windows in MSYS2 CLANG64 (`bash build.sh`) and runs
 Bloodborne; Second Son's 01.07 eboot loads with every import resolved, runs on Intel CPUs through
-issn_pc's ISA rewrite (SSE4A), and boots until the GPU stalls a few seconds in. Plan, milestones and measurements:
+issn_pc's ISA rewrite (SSE4A), and reaches the title screen. Not tested past it yet. Plan, milestones and measurements:
 [docs/ISSN_PORT.md](docs/ISSN_PORT.md).
 
 ## Building (Windows)

@@ -13,6 +13,7 @@
 #include "runtime_trophy.h"
 #include "gpu/bbgpu.h"
 #include "isa_rewrite.h"
+#include "redzone_guard.h"
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error This prototype requires x86-64 GCC or Clang (including MinGW).
 #endif
@@ -729,8 +730,9 @@ int main(int argc, char **argv) {
     isa_table = cpu_missing_sets && isa_file ? isa_table_load(isa_file) : NULL;
     /* The stubs follow the image in the same low mapping (rel32 jmps reach them). */
     size_t stub_area = isa_table ? round_page(isa_stub_area_size(isa_table)) : 0;
-    image = allocate(round_page(size) + stub_area);
-    unsigned char *stubs = image + round_page(size);
+    /* issn: one more page for the red-zone guards' stubs (src/redzone_guard.h). */
+    image = allocate(round_page(size) + stub_area + page_size);
+    unsigned char *stubs = image + round_page(size), *rz_stubs = stubs + stub_area;
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
     fclose(f);
     if (isa_table && isa_table_matches(isa_table, image, size)) {
@@ -811,6 +813,20 @@ int main(int argc, char **argv) {
                cpu_missing_names, r.rewritten, r.jmp, r.relocated, r.int3, r.skipped);
         protect(stubs, stub_area, 5);
     }
+#ifdef _WIN32
+    /* issn: a write-tracking fault's exception frame overwrites a guest leaf function's red zone
+     * on Windows; the known ones (matched by hash) keep it above rsp. BB_REDZONE_GUARD=0: off. */
+    if (!(bb_env("BB_REDZONE_GUARD") && !strcmp(bb_env("BB_REDZONE_GUARD"), "0"))) {
+        for (size_t i = 0; i < sizeof issn_redzone_guards / sizeof *issn_redzone_guards; ++i) {
+            const RedZoneGuard *g = &issn_redzone_guards[i];
+            if ((uint64_t)g->start + g->length > size) continue;
+            const int r = issn_redzone_guard_apply(g, image, rz_stubs + i * 4 * ISSN_RZ_STUB);
+            if (r > 0) printf("Red zone guard: %s at %#x\n", g->name, g->start);
+            else if (r < 0) printf("Red zone guard: %s unavailable (stub outside relative-jump range)\n", g->name);
+        }
+    }
+#endif
+    protect(rz_stubs, page_size, 5);
     protect(traps, round_page((import_count + 1) * 32), 5);
     protect(image, round_page(size), 0);
     int executable_entry = 0;

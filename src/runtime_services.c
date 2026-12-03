@@ -227,7 +227,23 @@ static int32_t dialog_term(int i) {
     static ABI int32_t tag##_open(const void *p) { (void)p; return dialog_open(i); } \
     static ABI int32_t tag##_status(void) { return dialog_status(i); } \
     static ABI int32_t tag##_term(void) { return dialog_term(i); }
-DIALOG(msg,1) DIALOG(save,2) DIALOG(profile,3) DIALOG(commerce,4)
+DIALOG(save,2) DIALOG(profile,3) DIALOG(commerce,4)
+/* MsgDialog: what the game says is logged. OrbisMsgDialogParam: BaseParam (48), size, mode @56
+ * (1 user message, 2 progress bar, 3 system message); userMsgParam @64 {buttonType, msg @8};
+ * progBarParam @72 {barType, msg @8}; sysMsgParam @80 {sysMsgType}. */
+static ABI int32_t msg_init(void) { return dialog_init(1); }
+static ABI int32_t msg_open(const unsigned char *p) {
+    if (p) {
+        uint32_t mode; memcpy(&mode,p+56,4);
+        const unsigned char *sub=NULL; memcpy(&sub,p+(mode==2 ? 72 : mode==3 ? 80 : 64),8);
+        const char *text=NULL; if (sub && mode!=3) memcpy(&text,sub+8,8);
+        uint32_t kind=0; if (sub) memcpy(&kind,sub,4);
+        printf("Runtime: MsgDialog mode %u (type %u): %.300s\n",mode,kind,text ? text : "");
+    }
+    return dialog_open(1);
+}
+static ABI int32_t msg_status(void) { return dialog_status(1); }
+static ABI int32_t msg_term(void) { return dialog_term(1); }
 static ABI int32_t profile_result(void *result) { if (result) memset(result,0,4); return 0; }
 /* ImeDialog: text typed on the keyboard into the game window (title bar shows it).
  * OrbisImeDialogParam: user, type, languages(8), enter label, method, filter,

@@ -752,9 +752,16 @@ static int64_t do_access(const char *guest,int mode) {
 /* Convention adapters: sceKernel* -> Orbis error codes, POSIX -> -1 + errno. */
 static int64_t sce(int64_t r) { return r<0 ? ERR(runtime_guest_errno((int)-r)) : r; }
 static int64_t posix(int64_t r) { if (r<0) { *runtime_errno()=runtime_guest_errno((int)-r); return -1; } return r; }
+/* BB_FILE_TRACE=1 also names each failed call (a host error not mapped becomes EIO). */
+static int64_t traced(const char *name,int64_t r) {
+    static int trace=-1;
+    if (trace<0) { const char *t=bb_env("BB_FILE_TRACE"); trace=t && t[0]=='1'; }
+    if (trace && r<0) printf("File trace: %s failed, host errno %d -> guest %d\n",name,(int)-r,runtime_guest_errno((int)-r));
+    return r;
+}
 #define PAIR(name,params,args) \
-    static ABI int64_t sce_##name params { return sce(do_##name args); } \
-    static ABI int64_t posix_##name params { return posix(do_##name args); }
+    static ABI int64_t sce_##name params { return sce(traced(#name,do_##name args)); } \
+    static ABI int64_t posix_##name params { return posix(traced(#name,do_##name args)); }
 PAIR(open,(const char *p,int f,int m),(p,f,m))
 PAIR(close,(int fd),(fd))
 PAIR(read,(int fd,void *b,uint64_t n),(fd,b,n))

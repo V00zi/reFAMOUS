@@ -67,6 +67,10 @@ void SetErrnoFromWin32() {
     case ERROR_DISK_FULL:
         errno = ENOSPC;
         break;
+    case ERROR_NOACCESS: // issn: ReadFile into a protected guest page: the callers touch it and retry
+    case ERROR_INVALID_USER_BUFFER:
+        errno = EFAULT;
+        break;
     default:
         errno = EIO;
         break;

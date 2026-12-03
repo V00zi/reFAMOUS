@@ -50,14 +50,22 @@ moves on top of it.
   `--isa-rewrite`; bb-probe uses it only when the CPU lacks a set. Second Son 01.07: 1915 sites,
   96 SSE4A; on the Intel target all 96 rewritten (23 jmp, 73 relocated), 0 skipped. bbport's
   own CPU check still stops on missing MOVBE/BMI1/LZCNT (issn_pc rewrites those too).
-- **M2, first boot** (`BB_GAME_PROFILE=none`, `out/issn/m2-run.log`): libc and the game start;
-  Wwise audio, movie player, event flags, 20 semaphores; splash hidden; shaders compile; 388 MiB
-  of textures in VRAM; ~5 900 GPU ticks. Then a MsgDialog opens (answered at once, as in issn_pc)
-  and **the GPU stops finishing work**: finished tick 5894, 5895–5897 never done, draw pipe busy,
-  a compute queue (pipe 0) active; the guest submits nothing more. Next: find what the stuck
-  submission waits on (likely a compute label / `WAIT_REG_MEM`, the M3 gap). Also seen:
-  `Bc1RgbaUnormBlock` 1D images unsupported; the game menu and frame pacer hooks are
-  Bloodborne's and do not match (expected with no profile).
+- **M2 done: title screen** (`BB_GAME_PROFILE=none`, no hooks): "inFAMOUS SECOND SON / Continue"
+  drawn correctly, 42–48 frames presented a second, stable over minutes. What it took:
+  - **"The disc or Hard Disk Drive is corrupt"** (the stall seen first: the game shows that
+    MsgDialog and spins forever). A `pread` into a guest page the GPU layer protects fails on
+    Windows with `ERROR_NOACCESS`, which bbport's `SetErrnoFromWin32` turned into EIO; the read
+    path retries only on EFAULT (touching the pages first). Mapped to EFAULT
+    (`gpu/platform/win32/posix_files.cpp`): a bbport bug on Windows, any game.
+  - **Red-zone guard** from issn_pc (`src/redzone_guard.h`): the text/sprite quad builder at
+    0x1cf4e0 keeps a pointer below rsp, which a write-trap exception frame overwrites on
+    Windows (null write at 0x1cfaaf, nondeterministic). Stubs in a page after the image.
+  - Diagnostics kept: MsgDialog text in the log; `BB_FILE_TRACE=1` names failed file calls;
+    `tools/win-sampler` samples up to 512 threads (the game has ~100).
+  - "GPU stall report" during the first minute is NVIDIA compiling pipelines on the command
+    thread (no shader cache yet), not a hang.
+  - Still open: 1D BC1/BC4/BC5 images unsupported (`image.cpp:378`); stencil test_val warning
+    spam; Bloodborne's menu/frame-pacer hooks do not match (expected with no profile).
 - In-place guest memory initialises on NVIDIA here: `VK_EXT_external_memory_host`, alignment
   4096, chunk buffers, no sparse arena.
 
